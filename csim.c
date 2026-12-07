@@ -58,8 +58,64 @@ static void usage(const char *prog)
  */
 static void access_cache(uint64_t addr)
 {
-    (void)addr;
-    (void)tick;
+    uint64_t set_index;
+    uint64_t tag;
+    line_t *lines;
+    int i;
+    int victim = -1;
+    int evicted = 0;
+    uint64_t oldest = 0;
+
+    /* 组索引：低 b 位是块内偏移，接下来 s 位是组索引。
+       s == 0 时只有一组，不能对 2^s 取模；s + b == 64 时 tag 为 0。 */
+    if (s == 0)
+        set_index = 0;
+    else
+        set_index = (addr >> b) & (((uint64_t)1 << s) - 1);
+    if (s + b >= 64)
+        tag = 0;
+    else
+        tag = addr >> (s + b);
+
+    lines = cache + (size_t)set_index * (size_t)E;
+
+    /* 查找命中 */
+    for (i = 0; i < E; i++) {
+        if (lines[i].valid && lines[i].tag == tag) {
+            lines[i].last_used = ++tick;
+            hits++;
+            if (verbose)
+                printf(" hit");
+            return;
+        }
+    }
+
+    /* 未命中：先找空行，没有就按 LRU 换出 */
+    misses++;
+    for (i = 0; i < E; i++) {
+        if (!lines[i].valid) {
+            victim = i;
+            break;
+        }
+    }
+    if (victim < 0) {
+        victim = 0;
+        oldest = lines[0].last_used;
+        for (i = 1; i < E; i++) {
+            if (lines[i].last_used < oldest) {
+                oldest = lines[i].last_used;
+                victim = i;
+            }
+        }
+        evicted = 1;
+        evictions++;
+    }
+    lines[victim].valid = 1;
+    lines[victim].tag = tag;
+    lines[victim].last_used = ++tick;
+
+    if (verbose)
+        printf(evicted ? " miss eviction" : " miss");
 }
 
 /* replay - run every data access in the trace through the cache */
